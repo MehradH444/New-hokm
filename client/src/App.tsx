@@ -6,6 +6,7 @@ import { QuickMatchFlow } from './modules/game/components/QuickMatchFlow';
 import { GameTablePage } from './modules/game/components/GameTablePage';
 import { ReplayViewer } from './modules/game/components/ReplayViewer';
 import { SpectatePage } from './modules/spectate/components/SpectatePage';
+import { PrivateRoomPage } from './modules/privateRoom/components/PrivateRoomPage';
 import { ComingSoonModule } from './modules/common/components/ComingSoonModule';
 
 export function App() {
@@ -26,7 +27,7 @@ export function App() {
       case 'spectate':
         return <SpectatePage />;
       case 'private_room':
-        return <ComingSoonModule title="اتاق خصوصی و اتاق‌های اشتراکی" phaseNote="فاز ۵" />;
+        return <PrivateRoomPage />;
       case 'tournaments':
         return <ComingSoonModule title="تورنمنت‌ها و جدول مدال‌آوران" phaseNote="فاز ۶" />;
       case 'market':

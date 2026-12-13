@@ -75,6 +75,7 @@ interface GameStore {
   toggleMuteOthersChat: () => void;
   votePlayer: (seat: SeatIndex, vote: 'like' | 'dislike') => void;
   leaveTable: () => void;
+  ensureRealtimeConnected: () => void;
   tickTimers: () => void;
 }
 
@@ -476,6 +477,10 @@ export const useGameStore = create<GameStore>((set, get) => {
     lastReplay: null,
     lastRewardSummary: null,
     playerVotes: {},
+
+    ensureRealtimeConnected: () => {
+      ensureSocketListeners();
+    },
 
     selectTier: (tierId) => {
       const found = QUICK_MATCH_TIERS.find((t) => t.id === tierId) ?? QUICK_MATCH_TIERS[0];

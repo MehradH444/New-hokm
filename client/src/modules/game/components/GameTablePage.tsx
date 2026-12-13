@@ -9,6 +9,8 @@ import {
   Music,
   MessageSquareOff,
   MessageSquare,
+  Mic,
+  MicOff,
   LogOut,
   X,
   RefreshCw,
@@ -34,6 +36,7 @@ import { formatNumberFa, toPersianDigits } from '../../../utils/format';
 import { CardBack, PlayingCard, SuitIconBadge } from './PlayingCard';
 import { TableSeatAvatar } from './TableSeatAvatar';
 import { InGameChatPanel } from './InGameChatPanel';
+import { voiceChatService } from '../../privateRoom/services/voiceService';
 
 export function GameTablePage() {
   const {
@@ -64,10 +67,14 @@ export function GameTablePage() {
     tickTimers,
   } = useGameStore();
 
-  const { user, openReplay } = useAppStore();
+  const { user, openReplay, showToast } = useAppStore();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [confirmExit, setConfirmExit] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
+
+  useEffect(() => () => voiceChatService.leaveVoiceRoom(), []);
 
   useEffect(() => {
     const id = window.setInterval(() => tickTimers(), 1000);
@@ -518,14 +525,46 @@ export function GameTablePage() {
               </span>
             )}
 
-            <button
-              type="button"
-              onClick={() => setIsChatOpen((o) => !o)}
-              className="w-10 h-10 rounded-2xl bg-[#0A0E1A]/85 border border-[#F6CF5D]/40 text-[#F6CF5D] flex items-center justify-center shadow-lg active:scale-95 transition"
-              aria-label="گفت‌وگو"
-            >
-              <MessageSquare className="w-5 h-5" />
-            </button>
+            {clientState.config.allowVoice && (
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!voiceActive) {
+                    const ok = await voiceChatService.joinVoiceRoom(clientState.config.matchId, mySeat);
+                    if (ok) {
+                      setVoiceActive(true);
+                      setMicMuted(false);
+                      showToast("گفت‌وگوی صوتی VIP وصل شد", "success");
+                    } else {
+                      showToast("دسترسی به میکروفون داده نشد", "warning");
+                    }
+                  } else {
+                    const nextMuted = !micMuted;
+                    setMicMuted(nextMuted);
+                    voiceChatService.setMuted(nextMuted, clientState.config.matchId, mySeat);
+                  }
+                }}
+                className={`w-10 h-10 rounded-2xl border flex items-center justify-center shadow-lg active:scale-95 transition ${
+                  voiceActive && !micMuted
+                    ? "bg-emerald-500/25 border-emerald-400 text-emerald-300"
+                    : "bg-[#0A0E1A]/85 border-[#F6CF5D]/40 text-[#F6CF5D]"
+                }`}
+                aria-label="گفت‌وگوی صوتی"
+              >
+                {voiceActive && !micMuted ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
+              </button>
+            )}
+
+            {clientState.config.allowChat && (
+              <button
+                type="button"
+                onClick={() => setIsChatOpen((o) => !o)}
+                className="w-10 h-10 rounded-2xl bg-[#0A0E1A]/85 border border-[#F6CF5D]/40 text-[#F6CF5D] flex items-center justify-center shadow-lg active:scale-95 transition"
+                aria-label="گفت‌وگو"
+              >
+                <MessageSquare className="w-5 h-5" />
+              </button>
+            )}
           </div>
         )}
       </div>

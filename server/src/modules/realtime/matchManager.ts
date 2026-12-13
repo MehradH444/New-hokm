@@ -293,6 +293,106 @@ export class RealtimeMatchManager {
     }, 650);
   }
 
+
+  public startCustomMatch(params: {
+    matchId: string;
+    config: MatchConfig;
+    entries: Array<{
+      seat: SeatIndex;
+      socket?: Socket;
+      identity: SocketUserIdentity;
+      isBot: boolean;
+    }>;
+  }): void {
+    const usedNames = new Set(params.entries.map((e) => e.identity.username));
+    const availableBots = [...BOT_NAMES]
+      .filter((b) => !usedNames.has(b.name))
+      .sort(() => Math.random() - 0.5);
+
+    const entryBySeat = new Map(params.entries.map((e) => [e.seat, e]));
+    const players: PlayerSlot[] = [];
+    const seatSockets: Partial<Record<SeatIndex, string>> = {};
+
+    for (const seat of [0, 1, 2, 3] as SeatIndex[]) {
+      const entry = entryBySeat.get(seat);
+      if (entry) {
+        if (entry.socket && !entry.isBot) {
+          seatSockets[seat] = entry.socket.id;
+        }
+        players.push({
+          seat,
+          userId: entry.identity.userId,
+          username: entry.identity.username,
+          level: entry.identity.level,
+          isBot: entry.isBot,
+          isVip: entry.identity.isVip,
+          isConnected: true,
+          avatarId: entry.identity.avatarId,
+          frameId: entry.identity.frameId,
+          cardBackId: entry.identity.cardBackId,
+          reshuffleUsedInMatch: false,
+        });
+      } else {
+        const bot = availableBots.pop() ?? BOT_NAMES[seat];
+        players.push({
+          seat,
+          userId: `bot_${params.matchId}_${seat}`,
+          username: bot.name,
+          level: bot.level,
+          isBot: true,
+          isVip: bot.vip,
+          isConnected: true,
+          avatarId: bot.avatar,
+          frameId: bot.frame,
+          cardBackId: bot.back,
+          reshuffleUsedInMatch: false,
+        });
+      }
+    }
+
+    const tier =
+      QUICK_MATCH_TIERS.find((t) => t.id === params.config.tier) ?? QUICK_MATCH_TIERS[0];
+
+    const engine = new HokmEngine(params.config, players);
+    engine.startMatch();
+
+    const room: LiveMatchRoom = {
+      matchId: params.matchId,
+      engine,
+      tier,
+      startedAt: Date.now(),
+      isAmbient: false,
+      seatSockets,
+      spectatorSockets: new Set(),
+      isResolvingTrick: false,
+      displayedTrick: [],
+      trickWinnerSeat: null,
+    };
+
+    this.rooms.set(params.matchId, room);
+
+    for (const entry of params.entries) {
+      if (!entry.socket || entry.isBot) continue;
+      this.leaveQueue(entry.socket.id);
+      this.leaveCurrentRoom(entry.socket);
+      this.socketToRoom.set(entry.socket.id, { matchId: params.matchId, role: entry.seat });
+      entry.socket.join(params.matchId);
+      entry.socket.emit("quick_match:found", {
+        matchId: params.matchId,
+        seat: entry.seat,
+        tierId: tier.id,
+      });
+    }
+
+    setTimeout(() => {
+      this.broadcastRoomState(room, { isDealing: true });
+      setTimeout(() => {
+        this.broadcastRoomState(room, { isDealing: false });
+        this.scheduleNextAction(room);
+      }, 950);
+    }, 550);
+  }
+
   public joinSpectate(socket: Socket, matchId: string): boolean {
     const room = this.rooms.get(matchId);
     if (!room) {
