@@ -7,6 +7,7 @@ import { GameTablePage } from './modules/game/components/GameTablePage';
 import { ReplayViewer } from './modules/game/components/ReplayViewer';
 import { SpectatePage } from './modules/spectate/components/SpectatePage';
 import { PrivateRoomPage } from './modules/privateRoom/components/PrivateRoomPage';
+import { TournamentsPage } from './modules/tournament/components/TournamentsPage';
 import { ComingSoonModule } from './modules/common/components/ComingSoonModule';
 
 export function App() {
@@ -29,7 +30,7 @@ export function App() {
       case 'private_room':
         return <PrivateRoomPage />;
       case 'tournaments':
-        return <ComingSoonModule title="تورنمنت‌ها و جدول مدال‌آوران" phaseNote="فاز ۶" />;
+        return <TournamentsPage />;
       case 'market':
         return <ComingSoonModule title="بازار ۱۱ تبه حکم مستر" phaseNote="فاز ۷" />;
       case 'daily_rewards':

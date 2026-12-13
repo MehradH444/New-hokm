@@ -9,6 +9,8 @@ import { createSpectateRouter } from './modules/spectate/routes.js';
 import { createAuthRouter } from './modules/auth/routes.js';
 import { PrivateRoomManager } from './modules/privateRoom/privateRoomManager.js';
 import { createPrivateRoomRouter } from './modules/privateRoom/routes.js';
+import { TournamentManager } from './modules/tournament/tournamentManager.js';
+import { createTournamentRouter } from './modules/tournament/routes.js';
 import type { PrivateRoomSettings } from './modules/privateRoom/types.js';
 
 const PORT = Number(process.env.PORT ?? 3001);
@@ -27,6 +29,7 @@ const io = new SocketIOServer(httpServer, {
 
 const matchManager = new RealtimeMatchManager(io);
 const privateRoomManager = new PrivateRoomManager(io, matchManager);
+const tournamentManager = new TournamentManager();
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -41,6 +44,7 @@ app.get('/api/health', (_req, res) => {
 app.use('/api/auth', createAuthRouter());
 app.use('/api/spectate', createSpectateRouter(matchManager));
 app.use('/api/private-rooms', createPrivateRoomRouter(privateRoomManager));
+app.use('/api/tournaments', createTournamentRouter(tournamentManager));
 
 io.on('connection', (socket) => {
   socket.on(

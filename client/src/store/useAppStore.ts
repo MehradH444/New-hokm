@@ -32,6 +32,7 @@ export interface UserProfileState {
   totalGames: number;
   likesReceived: number;
   dislikesReceived: number;
+  medals: { gold: number; silver: number; bronze: number };
 }
 
 export interface ToastNotice {
@@ -58,6 +59,8 @@ interface AppStore {
   claimMission: (missionId: string) => void;
   spendCoins: (amount: number) => boolean;
   consumeReshuffleTicket: () => boolean;
+  consumeTournamentTickets: (count: number) => boolean;
+  awardTournamentReward: (params: { coins: number; medal?: 'gold' | 'silver' | 'bronze' }) => void;
   toggleBooster: (type: 'xp' | 'coins') => void;
   recordMatchOutcome: (params: {
     won: boolean;
@@ -105,7 +108,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     vipDaysLeft: 0,
     coins: 2500,
     diamonds: 40,
-    tournamentTickets: 2,
+    tournamentTickets: 10,
     reshuffleTickets: 2,
     doubleXpActive: false,
     doubleCoinsActive: false,
@@ -121,6 +124,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     totalGames: 7,
     likesReceived: 9,
     dislikesReceived: 1,
+    medals: { gold: 0, silver: 0, bronze: 0 },
   },
 
   missions: INITIAL_MISSIONS,
@@ -224,6 +228,31 @@ export const useAppStore = create<AppStore>((set, get) => ({
       user: { ...state.user, reshuffleTickets: state.user.reshuffleTickets - 1 },
     }));
     return true;
+  },
+
+  consumeTournamentTickets: (count) => {
+    const { user } = get();
+    if (user.tournamentTickets < count) {
+      get().showToast(`به ${count} بلیت تورنمنت نیاز داری! از بخش بازار تهیه کن.`, "warning");
+      return false;
+    }
+    set((state) => ({
+      user: { ...state.user, tournamentTickets: state.user.tournamentTickets - count },
+    }));
+    return true;
+  },
+
+  awardTournamentReward: ({ coins, medal }) => {
+    set((state) => ({
+      user: {
+        ...state.user,
+        coins: state.user.coins + coins,
+        medals: medal
+          ? { ...state.user.medals, [medal]: state.user.medals[medal] + 1 }
+          : state.user.medals,
+      },
+    }));
+    get().showToast(`جایزه تورنمنت (+${coins} سکه) و مدال افتخار به حسابت اضافه شد!`, "success");
   },
 
   toggleBooster: (type) => {
