@@ -1,0 +1,12 @@
+{
+  "name": "@hokm-master/client",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "echo 'Client will be initialized in Phase 2'"
+  },
+  "dependencies": {
+    "@hokm-master/shared": "*"
+  }
+}

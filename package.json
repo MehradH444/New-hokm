@@ -1,0 +1,21 @@
+{
+  "name": "hokm-master-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "test:engine": "tsx --test shared/src/engine/hokmEngine.test.ts",
+    "build:shared": "npm --workspace=@hokm-master/shared run build",
+    "dev:client": "npm --workspace=@hokm-master/client run dev",
+    "dev:server": "npm --workspace=@hokm-master/server run dev"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

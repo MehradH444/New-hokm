@@ -1,0 +1,12 @@
+{
+  "name": "@hokm-master/server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "echo 'Server will be initialized in Phase 4'"
+  },
+  "dependencies": {
+    "@hokm-master/shared": "*"
+  }
+}
