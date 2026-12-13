@@ -17,5 +17,6 @@ export type AppRoute =
   | 'tournaments'
   | 'spectate'
   | 'game_table'
+  | 'replay'
   | 'alliances'
   | 'settings';

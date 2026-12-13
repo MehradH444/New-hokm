@@ -2,6 +2,9 @@ import { useAppStore } from './store/useAppStore';
 import { MobileShell } from './modules/navigation/components/MobileShell';
 import { HomePage } from './modules/home/components/HomePage';
 import { MissionsView } from './modules/home/components/MissionsView';
+import { QuickMatchFlow } from './modules/game/components/QuickMatchFlow';
+import { GameTablePage } from './modules/game/components/GameTablePage';
+import { ReplayViewer } from './modules/game/components/ReplayViewer';
 import { ComingSoonModule } from './modules/common/components/ComingSoonModule';
 
 export function App() {
@@ -14,8 +17,11 @@ export function App() {
       case 'missions':
         return <MissionsView />;
       case 'quick_match':
+        return <QuickMatchFlow />;
       case 'game_table':
-        return <ComingSoonModule title="میز بازی و بازی سریع" phaseNote="فاز ۳ و ۴" />;
+        return <GameTablePage />;
+      case 'replay':
+        return <ReplayViewer />;
       case 'private_room':
         return <ComingSoonModule title="اتاق خصوصی و اتاق‌های اشتراکی" phaseNote="فاز ۵" />;
       case 'tournaments':

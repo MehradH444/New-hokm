@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { ReplayLog } from '@hokm-master/shared';
 import type { AppRoute, MainTab } from '../modules/navigation/types';
 import { INITIAL_MISSIONS, type MissionItem } from '../modules/home/config/homeData';
 
@@ -17,12 +18,20 @@ export interface UserProfileState {
   diamonds: number;
   tournamentTickets: number;
   reshuffleTickets: number;
+  doubleXpActive: boolean;
+  doubleCoinsActive: boolean;
   dailyStreakDay: number;
   dailyRewardClaimedToday: boolean;
   unreadMessages: number;
   pendingFriendRequests: number;
   avatarId: string;
   frameId: string;
+  cardBackId: string;
+  tableId: string;
+  wins: number;
+  totalGames: number;
+  likesReceived: number;
+  dislikesReceived: number;
 }
 
 export interface ToastNotice {
@@ -36,6 +45,8 @@ interface AppStore {
   activeTab: MainTab;
   user: UserProfileState;
   missions: MissionItem[];
+  recentReplays: ReplayLog[];
+  activeReplay: ReplayLog | null;
   isPhoneModalOpen: boolean;
   toast: ToastNotice | null;
 
@@ -45,6 +56,21 @@ interface AppStore {
   verifyPhoneNumber: (phone: string) => void;
   claimDailyQuickReward: () => void;
   claimMission: (missionId: string) => void;
+  spendCoins: (amount: number) => boolean;
+  consumeReshuffleTicket: () => boolean;
+  toggleBooster: (type: 'xp' | 'coins') => void;
+  recordMatchOutcome: (params: {
+    won: boolean;
+    rewardCoins: number;
+    xpEarned: number;
+    tricksWonByUserTeam: number;
+    handsPlayed: number;
+    hakemHandsWon: number;
+    didKot: boolean;
+    replay: ReplayLog;
+  }) => void;
+  openReplay: (replay: ReplayLog) => void;
+  closeReplay: () => void;
   showToast: (text: string, tone?: ToastNotice['tone']) => void;
   clearToast: () => void;
 }
@@ -63,6 +89,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
   activeTab: 'home',
   isPhoneModalOpen: false,
   toast: null,
+  recentReplays: [],
+  activeReplay: null,
 
   user: {
     userId: 'guest_3178',
@@ -78,13 +106,21 @@ export const useAppStore = create<AppStore>((set, get) => ({
     coins: 2500,
     diamonds: 40,
     tournamentTickets: 2,
-    reshuffleTickets: 1,
+    reshuffleTickets: 2,
+    doubleXpActive: false,
+    doubleCoinsActive: false,
     dailyStreakDay: 1,
     dailyRewardClaimedToday: false,
     unreadMessages: 2,
     pendingFriendRequests: 1,
     avatarId: 'hakem',
-    frameId: 'default',
+    frameId: 'gold',
+    cardBackId: 'perspolis',
+    tableId: 'default',
+    wins: 4,
+    totalGames: 7,
+    likesReceived: 9,
+    dislikesReceived: 1,
   },
 
   missions: INITIAL_MISSIONS,
@@ -165,6 +201,118 @@ export const useAppStore = create<AppStore>((set, get) => ({
       'success'
     );
   },
+
+  spendCoins: (amount) => {
+    const { user } = get();
+    if (user.coins < amount) {
+      get().showToast('موجودی سکه برای ورود به این میز کافی نیست!', 'warning');
+      return false;
+    }
+    set((state) => ({
+      user: { ...state.user, coins: state.user.coins - amount },
+    }));
+    return true;
+  },
+
+  consumeReshuffleTicket: () => {
+    const { user } = get();
+    if (user.reshuffleTickets <= 0) {
+      get().showToast('بلیت بازچینش نداری! از بخش بازار تهیه کن.', 'warning');
+      return false;
+    }
+    set((state) => ({
+      user: { ...state.user, reshuffleTickets: state.user.reshuffleTickets - 1 },
+    }));
+    return true;
+  },
+
+  toggleBooster: (type) => {
+    const { user } = get();
+    if (type === 'xp') {
+      if (user.doubleXpActive) {
+        set((state) => ({ user: { ...state.user, doubleXpActive: false } }));
+        return;
+      }
+      if (user.diamonds < 5) {
+        get().showToast('برای فعال‌سازی XP دوبل حداقل ۵ الماس نیاز است.', 'warning');
+        return;
+      }
+      set((state) => ({
+        user: { ...state.user, diamonds: state.user.diamonds - 5, doubleXpActive: true },
+      }));
+      get().showToast('تقویت‌کننده XP دوبل فعال شد!', 'success');
+    } else {
+      if (user.doubleCoinsActive) {
+        set((state) => ({ user: { ...state.user, doubleCoinsActive: false } }));
+        return;
+      }
+      if (user.diamonds < 10) {
+        get().showToast('برای فعال‌سازی سکه دوبل حداقل ۱۰ الماس نیاز است.', 'warning');
+        return;
+      }
+      set((state) => ({
+        user: { ...state.user, diamonds: state.user.diamonds - 10, doubleCoinsActive: true },
+      }));
+      get().showToast('تقویت‌کننده سکه دوبل فعال شد!', 'success');
+    }
+  },
+
+  recordMatchOutcome: ({
+    won,
+    rewardCoins,
+    xpEarned,
+    tricksWonByUserTeam,
+    handsPlayed,
+    hakemHandsWon,
+    didKot,
+    replay,
+  }) => {
+    set((state) => {
+      let nextXp = state.user.xp + xpEarned;
+      let newLevel = state.user.level;
+      let nextXpReq = state.user.xpForNextLevel;
+      while (nextXp >= nextXpReq) {
+        nextXp -= nextXpReq;
+        newLevel += 1;
+        nextXpReq = Math.round(nextXpReq * 1.35);
+      }
+
+      const updatedMissions = state.missions.map((m) => {
+        if (m.claimed) return m;
+        if (m.id === 'dast_chin') {
+          return { ...m, current: Math.min(m.target, m.current + tricksWonByUserTeam) };
+        }
+        if (m.id === 'dast_be_dast') {
+          return { ...m, current: Math.min(m.target, m.current + handsPlayed) };
+        }
+        if (m.id === 'hokm_dorost') {
+          return { ...m, current: Math.min(m.target, m.current + hakemHandsWon) };
+        }
+        if (m.id === 'kot_master' && didKot) {
+          return { ...m, current: Math.min(m.target, m.current + 1) };
+        }
+        return m;
+      });
+
+      return {
+        recentReplays: [replay, ...state.recentReplays].slice(0, 15),
+        missions: updatedMissions,
+        user: {
+          ...state.user,
+          coins: state.user.coins + (won ? rewardCoins : 0),
+          xp: nextXp,
+          level: newLevel,
+          xpForNextLevel: nextXpReq,
+          title: newLevel >= 5 ? 'استاد حکم' : newLevel >= 3 ? 'بازیکن ماهر' : 'تازه کار',
+          wins: state.user.wins + (won ? 1 : 0),
+          totalGames: state.user.totalGames + 1,
+        },
+      };
+    });
+  },
+
+  openReplay: (replay) => set({ activeReplay: replay, activeRoute: 'replay' }),
+  closeReplay: () => set({ activeReplay: null, activeRoute: 'home' }),
 
   showToast: (text, tone = 'info') => {
     const id = Date.now();
