@@ -1,0 +1,20 @@
+{
+  "name": "حکم مستر — بازی آنلاین حکم",
+  "short_name": "حکم مستر",
+  "description": "بازی آنلاین بلادرنگ حکم چهارنفره با تورنمنت، اتحاد و بازار شخصی‌سازی",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0A0E1A",
+  "theme_color": "#0A0E1A",
+  "lang": "fa",
+  "dir": "rtl",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

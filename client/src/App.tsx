@@ -1,0 +1,54 @@
+import { useAppStore } from './store/useAppStore';
+import { MobileShell } from './modules/navigation/components/MobileShell';
+import { HomePage } from './modules/home/components/HomePage';
+import { MissionsView } from './modules/home/components/MissionsView';
+import { ComingSoonModule } from './modules/common/components/ComingSoonModule';
+
+export function App() {
+  const { activeRoute } = useAppStore();
+
+  const renderRoute = () => {
+    switch (activeRoute) {
+      case 'home':
+        return <HomePage />;
+      case 'missions':
+        return <MissionsView />;
+      case 'quick_match':
+      case 'game_table':
+        return <ComingSoonModule title="میز بازی و بازی سریع" phaseNote="فاز ۳ و ۴" />;
+      case 'private_room':
+        return <ComingSoonModule title="اتاق خصوصی و اتاق‌های اشتراکی" phaseNote="فاز ۵" />;
+      case 'tournaments':
+        return <ComingSoonModule title="تورنمنت‌ها و جدول مدال‌آوران" phaseNote="فاز ۶" />;
+      case 'spectate':
+        return <ComingSoonModule title="تماشای زنده میزها" phaseNote="فاز ۴" />;
+      case 'market':
+        return <ComingSoonModule title="بازار ۱۱ تبه حکم مستر" phaseNote="فاز ۷" />;
+      case 'daily_rewards':
+      case 'free_coins':
+        return <ComingSoonModule title="جوایز روزانه، گردونه شانس و دعوت دوستان" phaseNote="فاز ۷" />;
+      case 'leaderboard':
+        return <ComingSoonModule title="جدول رده‌بندی" phaseNote="فاز ۸" showBack={false} />;
+      case 'profile':
+        return <ComingSoonModule title="پروفایل، آمار و بازپخش بازی" phaseNote="فاز ۸" showBack={false} />;
+      case 'more':
+        return <ComingSoonModule title="بیشتر و تنظیمات" phaseNote="فاز ۸" showBack={false} />;
+      case 'wallet':
+        return <ComingSoonModule title="کیف پول و تاریخچه تراکنش‌ها" phaseNote="فاز ۸" />;
+      case 'messages':
+        return <ComingSoonModule title="پیام‌ها، چت عمومی و دربار" phaseNote="فاز ۸" />;
+      case 'friends':
+        return <ComingSoonModule title="دوستان و درخواست‌ها" phaseNote="فاز ۸" />;
+      case 'alliances':
+        return <ComingSoonModule title="اتحادها" phaseNote="فاز ۸" />;
+      case 'settings':
+        return <ComingSoonModule title="تنظیمات برنامه" phaseNote="فاز ۸" />;
+      default:
+        return <HomePage />;
+    }
+  };
+
+  return <MobileShell>{renderRoute()}</MobileShell>;
+}
+
+export default App;

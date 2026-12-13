@@ -1,0 +1,55 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+    background-color: #0A0E1A;
+    color: #F8FAFC;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@layer components {
+  .hm-card {
+    background: linear-gradient(180deg, #161F36 0%, #131A2C 100%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.65);
+  }
+
+  .hm-card-elevated {
+    background: linear-gradient(145deg, #1B2540 0%, #131A2C 100%);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 10px 28px -10px rgba(0, 0, 0, 0.72);
+  }
+
+  .hm-btn-gold {
+    background: linear-gradient(180deg, #F6CF5D 0%, #D9A226 100%);
+    color: #1A1304;
+    font-weight: 800;
+    box-shadow: 0 6px 18px -4px rgba(217, 162, 38, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    transition: transform 0.12s ease, filter 0.15s ease;
+  }
+
+  .hm-btn-gold:active {
+    transform: scale(0.96);
+    filter: brightness(0.95);
+  }
+
+  .hm-glass-pill {
+    background: rgba(19, 26, 44, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    backdrop-filter: blur(10px);
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
