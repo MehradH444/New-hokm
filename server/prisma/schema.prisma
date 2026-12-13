@@ -1,0 +1,104 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+model User {
+  id                  String              @id
+  username            String              @unique
+  phoneNumber         String?             @unique
+  isPhoneVerified     Boolean             @default(false)
+  level               Int                 @default(1)
+  xp                  Int                 @default(35)
+  coins               Int                 @default(2500)
+  diamonds            Int                 @default(40)
+  tournamentTickets   Int                 @default(2)
+  reshuffleTickets    Int                 @default(2)
+  isVip               Boolean             @default(false)
+  vipExpiresAt        DateTime?
+  avatarId            String              @default("hakem")
+  frameId             String              @default("gold")
+  cardBackId          String              @default("perspolis")
+  cardFrontId         String              @default("default")
+  tableId             String              @default("default")
+  wins                Int                 @default(0)
+  totalGames          Int                 @default(0)
+  skillRating         Int                 @default(1000)
+  likesReceived       Int                 @default(0)
+  dislikesReceived    Int                 @default(0)
+  inviteCode          String              @unique
+  allianceId          String?
+  alliance            Alliance?           @relation(fields: [allianceId], references: [id])
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+  transactions        WalletTransaction[]
+  sentMessages        ChatMessage[]       @relation("SentMessages")
+}
+
+model WalletTransaction {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id])
+  currency     String
+  amount       Int
+  balanceAfter Int
+  reason       String
+  createdAt    DateTime @default(now())
+}
+
+model MatchHistory {
+  id           String   @id
+  mode         String
+  tier         String?
+  targetHands  Int
+  entryFee     Int
+  winnerTeam   String?
+  scoreA       Int      @default(0)
+  scoreB       Int      @default(0)
+  playersJson  String
+  replayJson   String
+  createdAt    DateTime @default(now())
+  finishedAt   DateTime?
+}
+
+model Alliance {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  motto       String   @default("")
+  isPublic    Boolean  @default(true)
+  level       Int      @default(1)
+  weeklyScore Int      @default(0)
+  totalScore  Int      @default(0)
+  leaderId    String
+  members     User[]
+  createdAt   DateTime @default(now())
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  channel   String
+  senderId  String
+  sender    User     @relation("SentMessages", fields: [senderId], references: [id])
+  content   String
+  roomCode  String?
+  createdAt DateTime @default(now())
+}
+
+model TournamentRecord {
+  id           String   @id @default(cuid())
+  cupName      String
+  startHour    Int
+  status       String
+  entryTickets Int
+  minLevel     Int
+  capacity     Int      @default(64)
+  prizePool    Int
+  championName String?
+  bracketJson  String   @default("{}")
+  scheduledAt  DateTime
+  createdAt    DateTime @default(now())
+}

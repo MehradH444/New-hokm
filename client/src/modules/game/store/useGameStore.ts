@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import {
   chooseBotCard,
   chooseBotHokmSuit,
+  getTeamBySeat,
   HokmEngine,
   QUICK_MATCH_TIERS,
   type ClientGameState,
@@ -12,10 +13,10 @@ import {
   type ReplayLog,
   type SeatIndex,
   type Suit,
-  type TeamId,
 } from '@hokm-master/shared';
 import { useAppStore } from '../../../store/useAppStore';
 import { playGameSfx, triggerHaptic } from '../../../utils/sound';
+import { getRealtimeSocket, measureServerPing } from '../../../services/socket';
 import { BOT_REACTION_PHRASES } from '../config/chatPresets';
 
 export type MatchmakingStage = 'selecting' | 'searching' | 'connecting' | 'in_game';
@@ -27,16 +28,15 @@ export interface ActiveChatBubble {
   content: string;
 }
 
-export interface TableFeedback {
-  seat: SeatIndex;
-  vote: 'like' | 'dislike';
-}
-
 interface GameStore {
   stage: MatchmakingStage;
   selectedTier: QuickMatchTierConfig;
   searchElapsedSec: number;
   foundPlayersCount: number;
+
+  isOnlineMatch: boolean;
+  isSpectating: boolean;
+  activeMatchId: string | null;
 
   engine: HokmEngine | null;
   clientState: ClientGameState | null;
@@ -63,7 +63,8 @@ interface GameStore {
   selectTier: (tierId: QuickMatchTierConfig['id']) => void;
   startMatchmaking: () => void;
   cancelMatchmaking: () => void;
-  launchLocalMatch: (customConfig?: Partial<MatchConfig>) => void;
+  launchLocalMatch: (customConfig?: Partial<MatchConfig>, asSpectator?: boolean) => void;
+  spectateMatch: (matchId: string, fallbackTierId?: QuickMatchTierConfig['id']) => void;
   selectHokmSuit: (suit: Suit) => void;
   playUserCard: (cardId: string) => void;
   useReshuffle: () => void;
@@ -91,6 +92,7 @@ let connectTimeoutId: number | null = null;
 let botTimeoutId: number | null = null;
 let resolveTimeoutId: number | null = null;
 let dealTimeoutId: number | null = null;
+let socketBound = false;
 
 function clearAllGameTimers() {
   if (searchIntervalId) window.clearInterval(searchIntervalId);
@@ -106,7 +108,162 @@ function clearAllGameTimers() {
 }
 
 export const useGameStore = create<GameStore>((set, get) => {
+  const ensureSocketListeners = () => {
+    if (socketBound) return;
+    socketBound = true;
+    const socket = getRealtimeSocket();
+
+    socket.on(
+      'quick_match:status',
+      (data: { foundCount: number; elapsedSec: number }) => {
+        if (get().stage === 'searching') {
+          set({
+            foundPlayersCount: data.foundCount,
+            searchElapsedSec: data.elapsedSec,
+          });
+        }
+      }
+    );
+
+    socket.on('quick_match:found', (data: { matchId: string }) => {
+      clearAllGameTimers();
+      set({
+        stage: 'connecting',
+        isOnlineMatch: true,
+        isSpectating: false,
+        activeMatchId: data.matchId,
+      });
+    });
+
+    socket.on(
+      'game:state',
+      (payload: {
+        matchId: string;
+        state: ClientGameState;
+        displayedTrick: PlayedCard[];
+        trickWinnerSeat: SeatIndex | null;
+        isDealing: boolean;
+        spectatorCount: number;
+      }) => {
+        const prev = get().clientState;
+        const isNewMatchEntering = get().stage !== 'in_game';
+        const spectating = payload.state.viewerSeat === 'spectator';
+
+        if (payload.isDealing) {
+          playGameSfx('card_deal', get().soundEnabled);
+        } else if (payload.trickWinnerSeat !== null && get().trickWinnerSeat === null) {
+          playGameSfx('trick_win', get().soundEnabled);
+        } else if (
+          prev &&
+          payload.displayedTrick.length > prev.currentTrick.length
+        ) {
+          playGameSfx('card_play', get().soundEnabled);
+        }
+
+        const timeoutSec =
+          payload.state.phase === 'SELECTING_HOKM'
+            ? payload.state.config.hokmTimeoutSec
+            : payload.state.config.turnTimeoutSec;
+
+        set({
+          stage: 'in_game',
+          isOnlineMatch: true,
+          isSpectating: spectating,
+          activeMatchId: payload.matchId,
+          clientState: payload.state,
+          displayedTrick: payload.displayedTrick,
+          trickWinnerSeat: payload.trickWinnerSeat,
+          isDealingAnimation: payload.isDealing,
+          isResolvingTrick: payload.trickWinnerSeat !== null,
+          spectatorCount: payload.spectatorCount,
+          turnSecondsLeft:
+            prev?.currentTurn !== payload.state.currentTurn || prev?.phase !== payload.state.phase
+              ? timeoutSec
+              : get().turnSecondsLeft,
+        });
+
+        if (isNewMatchEntering) {
+          useAppStore.getState().navigate('game_table');
+        }
+      }
+    );
+
+    socket.on('game:spectators', (data: { spectatorCount: number }) => {
+      set({ spectatorCount: data.spectatorCount });
+    });
+
+    socket.on(
+      'game:chat',
+      (data: { id: number; seat: SeatIndex; kind: 'phrase' | 'sticker'; content: string }) => {
+        const mySeat = get().clientState?.viewerSeat;
+        if (mySeat !== data.seat && get().muteOthersChat) return;
+        playGameSfx('chat', get().soundEnabled);
+
+        set((state) => ({
+          chatBubbles: {
+            ...state.chatBubbles,
+            [data.seat]: data,
+          },
+        }));
+
+        window.setTimeout(() => {
+          if (get().chatBubbles[data.seat]?.id === data.id) {
+            set((state) => {
+              const next = { ...state.chatBubbles };
+              delete next[data.seat];
+              return { chatBubbles: next };
+            });
+          }
+        }, 2800);
+      }
+    );
+
+    socket.on('game:replay', (data: { replay: ReplayLog }) => {
+      const state = get().clientState;
+      if (!state || state.viewerSeat === 'spectator') {
+        set({ lastReplay: data.replay });
+        return;
+      }
+
+      const myTeam = getTeamBySeat(state.viewerSeat);
+      const userWon = state.matchWinnerTeam === myTeam;
+      const tier = get().selectedTier;
+      const appStore = useAppStore.getState();
+      const vipBonus = appStore.user.isVip ? 1.1 : 1;
+      const coinBooster = appStore.user.doubleCoinsActive ? 2 : 1;
+      const xpBooster = appStore.user.doubleXpActive ? 2 : 1;
+
+      const coinsEarned = userWon
+        ? Math.round(tier.winRewardCoins * vipBonus * coinBooster)
+        : 0;
+      const xpEarned = Math.round((userWon ? 60 : 20) * tier.xpMultiplier * xpBooster);
+
+      appStore.recordMatchOutcome({
+        won: userWon,
+        rewardCoins: coinsEarned,
+        xpEarned,
+        tricksWonByUserTeam: state.handTricks[myTeam],
+        handsPlayed: state.handNumber,
+        hakemHandsWon: userWon ? 1 : 0,
+        didKot:
+          state.lastHandRecord?.outcome === 'KOT' ||
+          state.lastHandRecord?.outcome === 'HAKEM_KOT',
+        replay: data.replay,
+      });
+
+      set({
+        lastReplay: data.replay,
+        lastRewardSummary: { won: userWon, coinsEarned, xpEarned },
+      });
+    });
+
+    socket.on('game:error', (data: { message: string }) => {
+      useAppStore.getState().showToast(data.message, 'warning');
+    });
+  };
+
   const scheduleBotStepIfNeeded = () => {
+    if (get().isOnlineMatch) return;
     if (botTimeoutId) window.clearTimeout(botTimeoutId);
 
     const { engine, isDealingAnimation, isResolvingTrick } = get();
@@ -125,7 +282,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         const st = currentEngine.getFullState();
         if (st.phase !== 'SELECTING_HOKM') return;
         const suit = chooseBotHokmSuit(st.hands[st.hakemSeat]);
-        applyHokmSelection(st.hakemSeat, suit);
+        applyLocalHokmSelection(st.hakemSeat, suit);
       }, 1150);
       return;
     }
@@ -142,8 +299,8 @@ export const useGameStore = create<GameStore>((set, get) => {
         const legal = currentEngine.getLegalCards(st.currentTurn);
         if (legal.length === 0) return;
         const card = chooseBotCard(st, st.currentTurn, legal);
-        executeCardPlay(st.currentTurn, card.id);
-      }, 720);
+        executeLocalCardPlay(st.currentTurn, card.id);
+      }, get().isSpectating ? 1050 : 720);
     }
   };
 
@@ -157,14 +314,14 @@ export const useGameStore = create<GameStore>((set, get) => {
     }, 950);
   };
 
-  const applyHokmSelection = (seat: SeatIndex, suit: Suit) => {
-    const { engine } = get();
+  const applyLocalHokmSelection = (seat: SeatIndex, suit: Suit) => {
+    const { engine, isSpectating } = get();
     if (!engine) return;
     engine.selectHokm(seat, suit);
     playGameSfx('hokm_select', get().soundEnabled);
-    triggerHaptic(18);
+    if (!isSpectating) triggerHaptic(18);
 
-    const sanitized = engine.getSanitizedStateForViewer(0);
+    const sanitized = engine.getSanitizedStateForViewer(isSpectating ? 'spectator' : 0);
     set({
       clientState: sanitized,
       displayedTrick: [],
@@ -176,7 +333,8 @@ export const useGameStore = create<GameStore>((set, get) => {
     });
   };
 
-  const finalizeMatchRewards = (engine: HokmEngine) => {
+  const finalizeLocalMatchRewards = (engine: HokmEngine) => {
+    if (get().isSpectating) return;
     const full = engine.getFullState();
     const appStore = useAppStore.getState();
     const tier = get().selectedTier;
@@ -225,15 +383,15 @@ export const useGameStore = create<GameStore>((set, get) => {
     });
   };
 
-  const executeCardPlay = (seat: SeatIndex, cardId: string) => {
-    const { engine } = get();
+  const executeLocalCardPlay = (seat: SeatIndex, cardId: string) => {
+    const { engine, isSpectating } = get();
     if (!engine) return;
 
+    const viewer = isSpectating ? 'spectator' : 0;
     const result = engine.playCard(seat, cardId);
     playGameSfx('card_play', get().soundEnabled);
-    if (seat === 0) triggerHaptic(12);
+    if (!isSpectating && seat === 0) triggerHaptic(12);
 
-    // اگر تریک کامل شد، هر ۴ کارت را برای ۱.۱ ثانیه نگه می‌داریم تا کاربر ببیند
     if (result.completedTrick) {
       const winnerSeat = result.completedTrick.winnerSeat;
       set({
@@ -241,15 +399,14 @@ export const useGameStore = create<GameStore>((set, get) => {
         trickWinnerSeat: winnerSeat,
         isResolvingTrick: true,
         clientState: {
-          ...engine.getSanitizedStateForViewer(0),
+          ...engine.getSanitizedStateForViewer(viewer),
           currentTrick: result.completedTrick.plays,
         },
       });
 
       playGameSfx(result.completedHand ? 'hand_win' : 'trick_win', get().soundEnabled);
 
-      // واکنش تصادفی کوتاه ربات‌ها روی برد تریک
-      if (Math.random() < 0.25 && winnerSeat !== 0) {
+      if (Math.random() < 0.25 && (isSpectating || winnerSeat !== 0)) {
         const phrase =
           BOT_REACTION_PHRASES[Math.floor(Math.random() * BOT_REACTION_PHRASES.length)];
         get().sendChatBubble(winnerSeat, 'phrase', phrase);
@@ -259,7 +416,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       resolveTimeoutId = window.setTimeout(() => {
         const latestEngine = get().engine;
         if (!latestEngine) return;
-        const sanitized = latestEngine.getSanitizedStateForViewer(0);
+        const sanitized = latestEngine.getSanitizedStateForViewer(viewer);
 
         set({
           displayedTrick: [],
@@ -270,13 +427,19 @@ export const useGameStore = create<GameStore>((set, get) => {
         });
 
         if (sanitized.phase === 'MATCH_OVER') {
-          finalizeMatchRewards(latestEngine);
+          finalizeLocalMatchRewards(latestEngine);
+        } else if (sanitized.phase === 'HAND_OVER' && isSpectating) {
+          window.setTimeout(() => {
+            if (get().engine && get().clientState?.phase === 'HAND_OVER') {
+              get().continueNextHand();
+            }
+          }, 2000);
         } else if (sanitized.phase === 'PLAYING') {
           scheduleBotStepIfNeeded();
         }
       }, 1150);
     } else {
-      const sanitized = engine.getSanitizedStateForViewer(0);
+      const sanitized = engine.getSanitizedStateForViewer(viewer);
       set({
         displayedTrick: sanitized.currentTrick,
         clientState: sanitized,
@@ -292,6 +455,10 @@ export const useGameStore = create<GameStore>((set, get) => {
     searchElapsedSec: 0,
     foundPlayersCount: 1,
 
+    isOnlineMatch: false,
+    isSpectating: false,
+    activeMatchId: null,
+
     engine: null,
     clientState: null,
     displayedTrick: [],
@@ -300,7 +467,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     isResolvingTrick: false,
     turnSecondsLeft: 25,
     spectatorCount: 3,
-    pingMs: 38,
+    pingMs: 36,
 
     soundEnabled: true,
     musicEnabled: false,
@@ -323,38 +490,65 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
 
       clearAllGameTimers();
+      ensureSocketListeners();
+
       set({
         stage: 'searching',
         searchElapsedSec: 0,
         foundPlayersCount: 1,
+        isSpectating: false,
       });
+      app.navigate('quick_match');
+
+      const socket = getRealtimeSocket();
+      if (socket.connected) {
+        socket.emit('quick_match:join', {
+          tierId: tier.id,
+          identity: {
+            userId: app.user.userId,
+            username: app.user.username,
+            level: app.user.level,
+            isVip: app.user.isVip,
+            avatarId: app.user.avatarId,
+            frameId: app.user.frameId,
+            cardBackId: app.user.cardBackId,
+          },
+        });
+
+        searchIntervalId = window.setInterval(() => {
+          set((s) => ({ searchElapsedSec: s.searchElapsedSec + 1 }));
+        }, 1000);
+        return;
+      }
 
       let tick = 0;
       searchIntervalId = window.setInterval(() => {
         tick += 1;
-        const nextCount = Math.min(4, 1 + tick);
         set({
           searchElapsedSec: tick,
-          foundPlayersCount: nextCount,
+          foundPlayersCount: Math.min(4, 1 + tick),
         });
 
         if (tick >= 3) {
           if (searchIntervalId) window.clearInterval(searchIntervalId);
           searchIntervalId = null;
           set({ stage: 'connecting' });
-
           connectTimeoutId = window.setTimeout(() => {
             get().launchLocalMatch();
-          }, 1100);
+          }, 950);
         }
-      }, 850);
+      }, 800);
     },
 
     cancelMatchmaking: () => {
       const { stage, selectedTier } = get();
       clearAllGameTimers();
+      const socket = getRealtimeSocket();
+      if (socket.connected) {
+        socket.emit('quick_match:cancel');
+      }
+
       if (stage === 'searching' || stage === 'connecting') {
-        // بازگرداندن ورودی در صورت لغو قبل از شروع بازی
         useAppStore.setState((s) => ({
           user: { ...s.user, coins: s.user.coins + selectedTier.entryFeeCoins },
         }));
@@ -362,26 +556,63 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({ stage: 'selecting', searchElapsedSec: 0, foundPlayersCount: 1 });
     },
 
-    launchLocalMatch: (customConfig = {}) => {
+    spectateMatch: (matchId, fallbackTierId = 'normal') => {
+      clearAllGameTimers();
+      ensureSocketListeners();
+      const socket = getRealtimeSocket();
+
+      if (socket.connected) {
+        set({
+          isOnlineMatch: true,
+          isSpectating: true,
+          activeMatchId: matchId,
+          chatBubbles: {},
+          lastReplay: null,
+          lastRewardSummary: null,
+        });
+        socket.emit('spectate:join', { matchId });
+        return;
+      }
+
+      const tier = QUICK_MATCH_TIERS.find((t) => t.id === fallbackTierId) ?? QUICK_MATCH_TIERS[0];
+      set({ selectedTier: tier });
+      get().launchLocalMatch({ targetHands: tier.targetHands, tier: tier.id }, true);
+    },
+
+    launchLocalMatch: (customConfig = {}, asSpectator = false) => {
       clearAllGameTimers();
       const app = useAppStore.getState();
       const tier = get().selectedTier;
 
-      const shuffledBots = [...BOT_POOL].sort(() => Math.random() - 0.5).slice(0, 3);
+      const shuffledBots = [...BOT_POOL].sort(() => Math.random() - 0.5).slice(0, 4);
       const players: PlayerSlot[] = [
-        {
-          seat: 0,
-          userId: app.user.userId,
-          username: app.user.username,
-          level: app.user.level,
-          isBot: false,
-          isVip: app.user.isVip,
-          isConnected: true,
-          avatarId: app.user.avatarId,
-          frameId: app.user.frameId,
-          cardBackId: app.user.cardBackId,
-          reshuffleUsedInMatch: false,
-        },
+        asSpectator
+          ? {
+              seat: 0,
+              userId: 'bot_0',
+              username: shuffledBots[3].name,
+              level: shuffledBots[3].level,
+              isBot: true,
+              isVip: shuffledBots[3].vip,
+              isConnected: true,
+              avatarId: shuffledBots[3].avatar,
+              frameId: shuffledBots[3].frame,
+              cardBackId: shuffledBots[3].back,
+              reshuffleUsedInMatch: false,
+            }
+          : {
+              seat: 0,
+              userId: app.user.userId,
+              username: app.user.username,
+              level: app.user.level,
+              isBot: false,
+              isVip: app.user.isVip,
+              isConnected: true,
+              avatarId: app.user.avatarId,
+              frameId: app.user.frameId,
+              cardBackId: app.user.cardBackId,
+              reshuffleUsedInMatch: false,
+            },
         {
           seat: 1,
           userId: 'bot_1',
@@ -424,7 +655,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       ];
 
       const config: MatchConfig = {
-        matchId: `match_${Date.now()}`,
+        matchId: `local_${Date.now()}`,
         targetHands: tier.targetHands,
         hakemMethod: 'first_ace',
         hostSeat: 0,
@@ -440,18 +671,21 @@ export const useGameStore = create<GameStore>((set, get) => {
 
       const engine = new HokmEngine(config, players);
       engine.startMatch();
-      const sanitized = engine.getSanitizedStateForViewer(0);
+      const sanitized = engine.getSanitizedStateForViewer(asSpectator ? 'spectator' : 0);
 
       set({
         stage: 'in_game',
+        isOnlineMatch: false,
+        isSpectating: asSpectator,
+        activeMatchId: config.matchId,
         engine,
         clientState: sanitized,
         displayedTrick: [],
         trickWinnerSeat: null,
         isResolvingTrick: false,
         turnSecondsLeft: config.hokmTimeoutSec,
-        spectatorCount: 2 + Math.floor(Math.random() * 7),
-        pingMs: 28 + Math.floor(Math.random() * 24),
+        spectatorCount: 3 + Math.floor(Math.random() * 7),
+        pingMs: 28 + Math.floor(Math.random() * 20),
         chatBubbles: {},
         lastReplay: null,
         lastRewardSummary: null,
@@ -466,32 +700,59 @@ export const useGameStore = create<GameStore>((set, get) => {
     },
 
     selectHokmSuit: (suit) => {
-      const { clientState, isDealingAnimation } = get();
-      if (!clientState || isDealingAnimation) return;
-      if (clientState.phase !== 'SELECTING_HOKM' || clientState.hakemSeat !== 0) return;
-      applyHokmSelection(0, suit);
+      const { isOnlineMatch, clientState, isDealingAnimation } = get();
+      if (!clientState || isDealingAnimation || clientState.viewerSeat === 'spectator') return;
+      if (clientState.phase !== 'SELECTING_HOKM' || clientState.hakemSeat !== clientState.viewerSeat) {
+        return;
+      }
+
+      if (isOnlineMatch) {
+        playGameSfx('hokm_select', get().soundEnabled);
+        triggerHaptic(18);
+        getRealtimeSocket().emit('game:select_hokm', { suit });
+        return;
+      }
+      applyLocalHokmSelection(0, suit);
     },
 
     playUserCard: (cardId) => {
-      const { engine, clientState, isDealingAnimation, isResolvingTrick } = get();
-      if (!engine || !clientState || isDealingAnimation || isResolvingTrick) return;
-      if (clientState.phase !== 'PLAYING' || clientState.currentTurn !== 0) return;
+      const { isOnlineMatch, engine, clientState, isDealingAnimation, isResolvingTrick } = get();
+      if (!clientState || isDealingAnimation || isResolvingTrick || clientState.viewerSeat === 'spectator') {
+        return;
+      }
+      if (clientState.phase !== 'PLAYING' || clientState.currentTurn !== clientState.viewerSeat) {
+        return;
+      }
+
+      if (isOnlineMatch) {
+        triggerHaptic(12);
+        getRealtimeSocket().emit('game:play_card', { cardId });
+        return;
+      }
+
+      if (!engine) return;
       const check = engine.validatePlayCard(0, cardId);
       if (!check.valid) {
         useAppStore.getState().showToast(check.reason ?? 'این کارت مجاز نیست.', 'warning');
         return;
       }
-      executeCardPlay(0, cardId);
+      executeLocalCardPlay(0, cardId);
     },
 
     useReshuffle: () => {
-      const { engine, clientState, isDealingAnimation } = get();
-      if (!engine || !clientState || isDealingAnimation) return;
-      if (!clientState.canUseReshuffle) return;
+      const { isOnlineMatch, engine, clientState, isDealingAnimation } = get();
+      if (!clientState || isDealingAnimation || !clientState.canUseReshuffle) return;
 
       const ok = useAppStore.getState().consumeReshuffleTicket();
       if (!ok) return;
 
+      if (isOnlineMatch) {
+        getRealtimeSocket().emit('game:reshuffle');
+        useAppStore.getState().showToast('بلیت بازچینش استفاده شد!', 'info');
+        return;
+      }
+
+      if (!engine) return;
       if (botTimeoutId) window.clearTimeout(botTimeoutId);
       engine.useReshuffleTicket(0);
       const sanitized = engine.getSanitizedStateForViewer(0);
@@ -507,10 +768,17 @@ export const useGameStore = create<GameStore>((set, get) => {
     },
 
     continueNextHand: () => {
-      const { engine, clientState } = get();
-      if (!engine || !clientState || clientState.phase !== 'HAND_OVER') return;
+      const { isOnlineMatch, engine, clientState, isSpectating } = get();
+      if (!clientState || clientState.phase !== 'HAND_OVER') return;
+
+      if (isOnlineMatch) {
+        getRealtimeSocket().emit('game:next_hand');
+        return;
+      }
+
+      if (!engine) return;
       engine.startNextHand();
-      const sanitized = engine.getSanitizedStateForViewer(0);
+      const sanitized = engine.getSanitizedStateForViewer(isSpectating ? 'spectator' : 0);
       set({
         clientState: sanitized,
         displayedTrick: [],
@@ -522,6 +790,12 @@ export const useGameStore = create<GameStore>((set, get) => {
     },
 
     sendChatBubble: (seat, kind, content) => {
+      const { isOnlineMatch, clientState } = get();
+      if (isOnlineMatch && clientState?.viewerSeat === seat) {
+        getRealtimeSocket().emit('game:chat', { kind, content });
+        return;
+      }
+
       if (seat !== 0 && get().muteOthersChat) return;
 
       const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -566,9 +840,16 @@ export const useGameStore = create<GameStore>((set, get) => {
     },
 
     leaveTable: () => {
+      const wasSpectating = get().isSpectating;
       clearAllGameTimers();
+      if (get().isOnlineMatch) {
+        getRealtimeSocket().emit('game:leave');
+      }
       set({
         stage: 'selecting',
+        isOnlineMatch: false,
+        isSpectating: false,
+        activeMatchId: null,
         engine: null,
         clientState: null,
         displayedTrick: [],
@@ -577,40 +858,37 @@ export const useGameStore = create<GameStore>((set, get) => {
         isResolvingTrick: false,
         chatBubbles: {},
       });
-      useAppStore.getState().navigate('home');
+      useAppStore.getState().navigate(wasSpectating ? 'spectate' : 'home');
     },
 
     tickTimers: () => {
-      const { clientState, isDealingAnimation, isResolvingTrick, engine } = get();
-      if (!clientState || isDealingAnimation || isResolvingTrick) return;
+      const { isOnlineMatch, clientState, isDealingAnimation, isResolvingTrick, engine } = get();
+      if (!clientState) return;
 
-      // نوسان طبیعی پینگ
-      if (Math.random() < 0.3) {
-        set({ pingMs: 24 + Math.floor(Math.random() * 34) });
+      if (isOnlineMatch) {
+        measureServerPing((ms) => set({ pingMs: ms }));
+      } else if (Math.random() < 0.3) {
+        set({ pingMs: 24 + Math.floor(Math.random() * 28) });
       }
 
-      if (clientState.phase !== 'SELECTING_HOKM' && clientState.phase !== 'PLAYING') {
-        return;
-      }
+      if (isDealingAnimation || isResolvingTrick) return;
+      if (clientState.phase !== 'SELECTING_HOKM' && clientState.phase !== 'PLAYING') return;
 
-      const nextSec = get().turnSecondsLeft - 1;
-      if (nextSec > 0) {
-        set({ turnSecondsLeft: nextSec });
-        return;
-      }
+      const nextSec = Math.max(0, get().turnSecondsLeft - 1);
+      set({ turnSecondsLeft: nextSec });
 
-      // پایان تایمر نوبت بازیکن => اجرای خودکار توسط هوش مصنوعی (جلوگیری از قفل میز)
-      if (!engine) return;
+      if (isOnlineMatch || nextSec > 0 || !engine || get().isSpectating) return;
+
       const full = engine.getFullState();
       if (full.phase === 'SELECTING_HOKM' && full.hakemSeat === 0) {
         const autoSuit = chooseBotHokmSuit(full.hands[0]);
         useAppStore.getState().showToast('زمان تمام شد! خال حکم خودکار انتخاب شد.', 'warning');
-        applyHokmSelection(0, autoSuit);
+        applyLocalHokmSelection(0, autoSuit);
       } else if (full.phase === 'PLAYING' && full.currentTurn === 0) {
         const legal = engine.getLegalCards(0);
         if (legal.length > 0) {
           const autoCard = chooseBotCard(full, 0, legal);
-          executeCardPlay(0, autoCard.id);
+          executeLocalCardPlay(0, autoCard.id);
         }
       }
     },

@@ -13,15 +13,18 @@ interface InGameChatPanelProps {
 export function InGameChatPanel({ isOpen, onClose }: InGameChatPanelProps) {
   const [tab, setTab] = useState<'phrases' | 'stickers'>('phrases');
   const sendChatBubble = useGameStore((s) => s.sendChatBubble);
+  const viewerSeat = useGameStore((s) => s.clientState?.viewerSeat);
   const navigate = useAppStore((s) => s.navigate);
 
+  const mySeat = viewerSeat !== undefined && viewerSeat !== 'spectator' ? viewerSeat : 0;
+
   const handleSendPhrase = (text: string) => {
-    sendChatBubble(0, 'phrase', text);
+    sendChatBubble(mySeat, 'phrase', text);
     onClose();
   };
 
   const handleSendSticker = (emoji: string) => {
-    sendChatBubble(0, 'sticker', emoji);
+    sendChatBubble(mySeat, 'sticker', emoji);
     onClose();
   };
 
@@ -34,7 +37,6 @@ export function InGameChatPanel({ isOpen, onClose }: InGameChatPanelProps) {
           exit={{ opacity: 0, y: 16, scale: 0.96 }}
           className="fixed bottom-28 right-3 left-3 max-w-[404px] mx-auto z-40 hm-card-elevated rounded-3xl p-3 border border-[#F6CF5D]/30 shadow-2xl"
         >
-          {/* هدر تب‌ها */}
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/10">
             <div className="flex items-center gap-1.5">
               <button
@@ -72,7 +74,6 @@ export function InGameChatPanel({ isOpen, onClose }: InGameChatPanelProps) {
             </button>
           </div>
 
-          {/* محتوای تب */}
           <div className="mt-2.5 max-h-[190px] overflow-y-auto no-scrollbar">
             {tab === 'phrases' ? (
               <div className="grid grid-cols-2 gap-1.5">
@@ -104,7 +105,6 @@ export function InGameChatPanel({ isOpen, onClose }: InGameChatPanelProps) {
             )}
           </div>
 
-          {/* دکمه مشاهده فروشگاه */}
           <button
             type="button"
             onClick={() => {

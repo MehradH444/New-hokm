@@ -5,6 +5,7 @@ import { MissionsView } from './modules/home/components/MissionsView';
 import { QuickMatchFlow } from './modules/game/components/QuickMatchFlow';
 import { GameTablePage } from './modules/game/components/GameTablePage';
 import { ReplayViewer } from './modules/game/components/ReplayViewer';
+import { SpectatePage } from './modules/spectate/components/SpectatePage';
 import { ComingSoonModule } from './modules/common/components/ComingSoonModule';
 
 export function App() {
@@ -22,12 +23,12 @@ export function App() {
         return <GameTablePage />;
       case 'replay':
         return <ReplayViewer />;
+      case 'spectate':
+        return <SpectatePage />;
       case 'private_room':
         return <ComingSoonModule title="اتاق خصوصی و اتاق‌های اشتراکی" phaseNote="فاز ۵" />;
       case 'tournaments':
         return <ComingSoonModule title="تورنمنت‌ها و جدول مدال‌آوران" phaseNote="فاز ۶" />;
-      case 'spectate':
-        return <ComingSoonModule title="تماشای زنده میزها" phaseNote="فاز ۴" />;
       case 'market':
         return <ComingSoonModule title="بازار ۱۱ تبه حکم مستر" phaseNote="فاز ۷" />;
       case 'daily_rewards':

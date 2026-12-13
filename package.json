@@ -9,12 +9,17 @@
     "client"
   ],
   "scripts": {
-    "test:engine": "tsx --test shared/src/engine/hokmEngine.test.ts",
-    "build:shared": "npm --workspace=@hokm-master/shared run build",
+    "dev": "concurrently -k -n SERVER,CLIENT -c yellow,cyan \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:server": "npm --workspace=@hokm-master/server run dev",
     "dev:client": "npm --workspace=@hokm-master/client run dev",
-    "dev:server": "npm --workspace=@hokm-master/server run dev"
+    "build:shared": "npm --workspace=@hokm-master/shared run build",
+    "build:server": "npm --workspace=@hokm-master/server run build",
+    "build:client": "npm --workspace=@hokm-master/client run build",
+    "db:setup": "npm --workspace=@hokm-master/server run db:setup",
+    "test:engine": "tsx --test shared/src/engine/hokmEngine.test.ts"
   },
   "devDependencies": {
+    "concurrently": "^9.1.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
   }
